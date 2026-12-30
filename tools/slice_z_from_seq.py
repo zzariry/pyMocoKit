@@ -13,7 +13,11 @@ import json
 from pathlib import Path
 
 import numpy as np
-import pypulseq as pp
+
+try:
+    import pypulseq as pp
+except ImportError:
+    raise SystemExit('pypulseq is needed to read .seq files: pip install "pypulseq>=1.5,<1.6"')
 
 
 def grad_at(g, t):
@@ -32,6 +36,8 @@ def slice_z(p):
     s = pp.Sequence()
     s.read(str(p))
     labels = s.evaluate_labels(evolution='adc')
+    n_adc = len(next(iter(labels.values()), []))
+    labels = {k: labels.get(k, np.zeros(n_adc, int)) for k in ('SET', 'SLC', 'NOISE')}      # a label that is not used is 0
     res = {}   # (set, slc) -> list of (f, G, axis)
     cur = None
     ia = 0

@@ -139,7 +139,8 @@ processes, `-max_reps` limits the measurements for a quick test.
 
 EPI data acquired with the Siemens Pulseq interpreter, reconstructed from the `.seq` file (labels and trajectory of every ADC):
 ```bash
-python tools/seq_adc_table.py -o /path/tables sequence.seq            # table of the .seq file (needs pypulseq)
+pip install "pypulseq>=1.5,<1.6"                                     # once, only for the scripts of tools/
+python tools/seq_adc_table.py -o /path/tables sequence.seq            # table of the .seq file
 python -m mocokit.cli_pulseq run.dat /path/tables/sequence.npz /path/out --reps 0 1 2
 ```
 Multiband data (`mocokit.pulseq_mb.PulseqMB`, split-slice GRAPPA; the single-band reference must be SET 1) also need the slice positions:
@@ -160,6 +161,8 @@ r.save(images, "/path/out", "run")
 - Python 3.10+
 - CUDA-compatible GPU (optional)
 - Required packages listed in `environment.yml`
+- `pypulseq` 1.5 (optional): only to read Pulseq `.seq` files with the scripts of `tools/`. `pip install -e ".[pulseq]"`, or in a
+  separate environment: the reconstruction itself only needs the tables that they write
 
 ## Citation
 If you use this repository, please cite:

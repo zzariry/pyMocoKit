@@ -34,6 +34,9 @@ gpu = [
   "cupy-cuda112==10.6.*"
 ]
 
+## only for the scripts of tools/, which read Pulseq .seq files
+pulseq = ["pypulseq>=1.5,<1.6"]
+
 dev = ["pytest>=8", "ruff>=0.5", "build", "twine"]
 
 [project.scripts]

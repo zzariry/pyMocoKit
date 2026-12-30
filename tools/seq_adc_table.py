@@ -13,7 +13,11 @@ import json
 from pathlib import Path
 
 import numpy as np
-import pypulseq as pp
+
+try:
+    import pypulseq as pp
+except ImportError:
+    raise SystemExit('pypulseq is needed to read .seq files: pip install "pypulseq>=1.5,<1.6"')
 
 
 def table(seq_path: Path):

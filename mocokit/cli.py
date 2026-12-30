@@ -44,6 +44,37 @@ def buildArgsParser():
                     help='Output noMOCO image without reacquisition - can only be used with -orig and -reverse')
     p.add_argument("-center", dest="mv2center", action="store_true",
                     help='Transform all motion estimates to kspace center sampling - tcl or nav moco must be on')
+    p.add_argument("-residual", dest="residual", nargs="?", const="noreacq", choices=["noreacq", "reacq", "both"],
+                    help='Correct the motion left by the prospective correction (hybrid correction):\n'
+                         'tracked pose at each readout relative to the pose applied by the scanner for its TR.\n'
+                         'Needs -tcl, -td and the *_motion.log file (in the .dat folder or in the TCL dir)\n'
+                         '  noreacq : originals only, without the reacquired TRs (default if no value is given)\n'
+                         '  reacq   : reacquired copies in place of the originals, each with its own time and applied pose\n'
+                         '  both    : one image for each\n'
+                         '-orig_noreacq and -orig add the images without residual correction, from the same kspaces')
+    p.add_argument("-clock", dest="clock", choices=["local", "camera"], default=None,
+                    help='Clock of the TCL frames: local (tracker PC, nearest frame) or camera (no jitter)\n'
+                         'default is local for -tcl and -reverse, camera for -residual')
+    p.add_argument("-delay", dest="delay", type=float, default=0.,
+                    help='Delay in ms added to the time at which the head pose is read - default is 0')
+    p.add_argument("-lowpass", dest="lowpass", type=float, default=None,
+                    help='Cut-off (Hz) of a low pass on the tracked poses, with -residual only - default is no filter')
+    p.add_argument("-traj", dest="traj_file", default=None,
+                    help='Read the residual motion from this .csv file (same format as *_trajectory.csv, written by -residual)\n'
+                         'instead of the TCL files: sham or simulated motion. Output names begin with Reco_Traj')
+    p.add_argument("-traj_match", dest="traj_match", choices=["line", "train"], default="line",
+                    help='line  : same line, partition, average and copy (default)\n'
+                         'train : same position in the same TR, for the motion of another scan')
+    p.add_argument("-tag", dest="tag", default="",
+                    help='Text added to the output names of -residual and -traj')
+    p.add_argument("-fix", dest="fix", nargs="+", choices=["axes", "order", "borders", "phase", "center", "all", "none"], default=None,
+                    help='Geometry of -tcl and -reverse - default is all. A shorter list applies only the named parts:\n'
+                         '  axes    : image axes from the header (needed for oblique or non sagittal slabs)\n'
+                         '  order   : inv(first) @ matrix for forward -tcl\n'
+                         '  borders : partitions before the first acquired one filled along the partitions\n'
+                         '  phase   : translation phase on the rotated kspace coordinates\n'
+                         '  center  : rotation around the true kspace center\n'
+                         '  none    : behaviour of version 0.1.0, to reproduce earlier reconstructions')
     p.add_argument("-no_pocs", dest="use_pocs", action="store_false", default=True,
                     help='Do not use POCS for PF 0 lines if any - default is to use POCS')
     p.add_argument("-nthreads", dest="nthreads", type=int, default=1,
@@ -64,26 +95,7 @@ def buildArgsParser():
 
 
 def main():
-    
-    if False:  # For debugging purpose
-        setup_logging(verbose=True)
-        ## mocokit -i /home/mribbdev/rawdata/sub-201/ses-20221103/test -tcl -td /home/mribbdev/rawdata/sub-201/ses-20221103/test/Tcl_log -reverse -orig -v --cuda-visible-devices 0
-        Recon(working_path   = "/home/mribbdev/rawdata/sub-201/ses-20221103/T2w_recon_2",
-              Tcl            = True,
-              Tcl_dir        = "/home/mribbdev/rawdata/sub-201/ses-20221103/T2w_recon_2/Tcl_log",
-              reverse_moco   = True,
-              smooth_Tcl     = False,
-              NavMOCO        = False,
-              Nav_file       = None,
-              noMOCO         = True,
-              no_reacq       = True,
-              mv2center      = False,
-              use_pocs       = True,
-              nthreads       = 20,
-              device         = "cuda:0"
-              )
-        return
-    
+
     args    = buildArgsParser().parse_args()
 
     headless = True if args.headless else (False if args.no_headless else None)
@@ -108,7 +120,15 @@ def main():
           mv2center      = args.mv2center,
           use_pocs       = args.use_pocs,
           nthreads       = args.nthreads,
-          device         = args.device)
+          device         = args.device,
+          residual       = args.residual,
+          clock          = args.clock,
+          delay          = args.delay,
+          lowpass        = args.lowpass,
+          traj_file      = args.traj_file,
+          traj_match     = args.traj_match,
+          tag            = args.tag,
+          fix            = args.fix)
     
 if __name__ == "__main__":
     main()

@@ -8,6 +8,7 @@ from scipy import signal
 
 from .utils import plot_curves
 from .mtypes import DatBasics
+from .residual import GRID_AXES
 
 
 def file_reader(filename : str, path : str) -> list:
@@ -34,7 +35,10 @@ def prepare_tcl_data(working_path   : str,
                      dat_basics     : DatBasics,
                      reverse_moco   : bool=False,
                      mv2center      : bool=False,
-                     smooth_Tcl     : bool=False):
+                     smooth_Tcl     : bool=False,
+                     clock          : str='local',
+                     delay          : float=0.,
+                     fix            : tuple=()):
     """
     working_path    : path to save plots
     tcl_dir         : path to tcl files
@@ -42,6 +46,14 @@ def prepare_tcl_data(working_path   : str,
     reverse_moco    : if True, reverse the motion correction (for testing purpose)
     mv2center       : if True, move the estimation to the center of the kspace (for testing purpose)
     smooth_Tcl      : if True, smooth the motion curves using butterworth filter (for testing purpose)
+    clock           : 'local'  - reception time of the frames on the tracker PC (jitter of some tens of ms)
+                      'camera' - camera time brought to the tracker PC clock by the median difference between the two (no jitter)
+    delay           : ms added to the time at which the head pose is read
+    fix             : corrections of the default behaviour, which is kept if not listed
+                      'axes'    - image axes taken from the header (by default the first tracker axis goes to the partitions, 
+                                  which is only right for sagittal partitions)
+                      'order'   - inv(first) @ matrix instead of matrix @ inv(first) when reverse_moco is False
+                      'borders' - partitions before the first acquired one filled along the partitions
     """
 
     for filename in os.listdir(tcl_dir):
@@ -69,6 +81,13 @@ def prepare_tcl_data(working_path   : str,
 
             tcl_time    = np.asarray(to_msec(tcl_time), np.int64) - 20 # in ms, -20ms taking in account transfer latency
             idx_Tcltime = np.asarray(idx_Tcltime, np.uint32)
+
+            if clock == 'camera':
+                cam_time = np.asarray([float(raw.split()[1]) for raw in m_reader])
+                tcl_time = cam_time + np.median(tcl_time - cam_time)
+
+            if delay:
+                tcl_time = tcl_time - delay
 
     if A_vector is None or Align_mat is None or tcl_time is None:
         raise ValueError("Some Tcl files are missing ! ")
@@ -104,6 +123,9 @@ def prepare_tcl_data(working_path   : str,
     new_tmat[:3, :3, :] = Rot_
     new_tmat[:3, 3, :]  = t_mm_rot
     new_tmat[3, 3, :]   = 1
+
+    if 'axes' in fix:
+        new_tmat[:3, 3, :]  = t_mm
 
     del A_vector, Rot_, t_vox, delta_vox, t_mm, t_mm_rot
 
@@ -159,6 +181,12 @@ def prepare_tcl_data(working_path   : str,
     list_x      = list_x - list_x[0]
     plot_curves(new_tmat, list_x, center_ro, working_path, 'Tcl_reduced')
 
+    if 'axes' in fix:
+        ## from the axes of the tracker matrices (offsetMat) to the ones used in correct_kspace_and_save
+        B           = np.eye(4)
+        B[:3, :3]   = GRID_AXES @ dat_basics.rps2xyz.T @ offsetMat[:3, :3]
+        new_tmat    = np.einsum('ij,jkn,kl->iln', B, new_tmat, B.T)
+
     ## Now we grid the motion matrices to have one matrix per kspace line in case iPAT 
     final_matrix    = np.zeros((*dat_basics.rHrps[1:], dat_basics.nAve, 4, 4), np.float32)
     rotrans         = np.zeros((6, new_tmat.shape[2]), np.float32)
@@ -194,7 +222,10 @@ def prepare_tcl_data(working_path   : str,
 
             if np.min(src_p[:, 1]) > np.min(iy):
                 for i in range(np.min(iy), np.min(src_p[:, 1])+1):
-                    filled_matrix[i, ...] = filled_matrix[np.min(src_p[:, 1]), ...]
+                    if 'borders' in fix:
+                        filled_matrix[:, i, :] = filled_matrix[:, np.min(src_p[:, 1]), :]
+                    else:
+                        filled_matrix[i, ...] = filled_matrix[np.min(src_p[:, 1]), ...]
             
             if smooth_Tcl:
                 logging.info("Smoothing Tcl motion curves using Butterworth filter.")
@@ -249,15 +280,18 @@ def prepare_tcl_data(working_path   : str,
     if mv2center:
         tmp_mat         = np.linalg.inv(final_matrix[dat_basics.kcent[1], dat_basics.kcent[2], 0, ...])
         logging.info("option mv2center selected - moving all matrices to kspace center !")
-        final_matrix    = np.einsum('...ij,jk->...ik', final_matrix, tmp_mat)
-        # final_matrix    = np.einsum('ij,...jk->...ik', tmp_mat, final_matrix)
+        if 'order' in fix and not reverse_moco:
+            final_matrix    = np.einsum('ij,...jk->...ik', tmp_mat, final_matrix)
+        else:
+            final_matrix    = np.einsum('...ij,jk->...ik', final_matrix, tmp_mat)
 
     else:
         tmp_mat         = np.linalg.inv(final_matrix[0, 0, 0, ...])
         logging.info("option mv2center not selected - moving all matrices to first line/acq !")
-        final_matrix    = np.einsum('...ij,jk->...ik', final_matrix, tmp_mat)
-        # final_matrix    = np.einsum('ij,...jk->...ik', tmp_mat, final_matrix)
-
+        if 'order' in fix and not reverse_moco:
+            final_matrix    = np.einsum('ij,...jk->...ik', tmp_mat, final_matrix)
+        else:
+            final_matrix    = np.einsum('...ij,jk->...ik', final_matrix, tmp_mat)
 
     ## Save matrices to apply later
     dat_basics.moco_sys['Tcl'] = final_matrix

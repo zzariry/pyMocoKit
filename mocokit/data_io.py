@@ -288,6 +288,15 @@ def is_image_scan_embacs(mdh):
     return True
 
 
+def count_copies(lin: np.ndarray, par: np.ndarray, ave: np.ndarray) -> np.ndarray:
+    """ 0 for the first acquisition of a (line, partition, average), n for its nth reacquisition """
+    seen, copy = {}, np.zeros(len(lin), int)
+    for i, key in enumerate(zip(lin.tolist(), par.tolist(), ave.tolist())):
+        copy[i]     = seen.get(key, 0)
+        seen[key]   = copy[i] + 1
+    return copy
+
+
 def load_dat_basics(working_dir: str, reverse_moco: bool = False, noMOCO: bool = False) -> DatBasics:
 
     pathDAT = glob(os.path.join(working_dir, "*.dat"))
@@ -305,6 +314,10 @@ def load_dat_basics(working_dir: str, reverse_moco: bool = False, noMOCO: bool =
     config  = rawd['hdr']['Config']
 
     valid   = [is_image_scan_embacs(tmp.mdh) for tmp in mdb]
+
+    ## tracker frame of the reference pose, written by the sequence before the first TR
+    ref_cloud   = next((int.from_bytes(tmp.data.data[:4], 'little') for tmp in mdb if tmp.is_flag_set('SYNCDATA')
+                        and tmp.data.hdr.id.startswith(b'ReferencePointCloud')), None)
 
     logging.info(f"Found {len(mdb)} total scans, {sum(valid)} valid image scans.")
     
@@ -398,9 +411,22 @@ def load_dat_basics(working_dir: str, reverse_moco: bool = False, noMOCO: bool =
 
     ticks_formated[dims_dict['cLin'], dims_dict['cPar'], dims_dict['cAve'], dims_dict['reacq']] = ticks
 
+    ## keep the counters and times of all readouts (originals and reacquired copies) for the residual mode
+    readouts        = {'line'       : dims_dict['cLin'].astype(int),
+                       'partition'  : dims_dict['cPar'].astype(int),
+                       'cAve'       : dims_dict['cAve'].astype(int),
+                       'tr'         : np.array([tmp.mdh.IceProgramPara[7] for tmp in mdb], int),
+                       'pmu'        : np.array([tmp.mdh.PMUTimeStamp*2.5 for tmp in mdb], np.float64),
+                       'ticks'      : ticks}
+    _, first, inv       = np.unique(readouts['tr'], return_index=True, return_inverse=True)
+    readouts['echo']    = np.arange(len(mdb)) - first[inv]      ## position in the echo train
+    readouts['copy']    = count_copies(readouts['line'], readouts['partition'], readouts['cAve'])
+    kcent_grid          = np.array(kcent, int)
+
     # RO indices with PF
     if (pf[0] != 1.0 or assym_echo) and not math.isclose(kcent[0], rHrps[0]//2, abs_tol=1): ## PF before kspace center
         Col = np.arange(rHrps[0] - eHrps[0]//2, rHrps[0])
+        kcent_grid[0]   += int(Col[0])
 
     else: ## handle all other cases ?
         Col = np.arange(0, eHrps[0]//2)
@@ -408,9 +434,14 @@ def load_dat_basics(working_dir: str, reverse_moco: bool = False, noMOCO: bool =
     ## Handle cLin and cPar PF order 
     if pf[1] != 1.0 and not math.isclose(kcent[1], rHrps[1]//2, abs_tol=1): ## PF before kspace center
         dims_dict['cLin'] += kcent[1] 
+        kcent_grid[1]     += kcent[1]
 
     if pf[2] != 1.0 and not math.isclose(kcent[2], rHrps[2]//2, abs_tol=1): ## PF before kspace center
         dims_dict['cPar'] += kcent[2]
+        kcent_grid[2]     += kcent[2]
+
+    readouts['cLin']    = dims_dict['cLin'].astype(int)
+    readouts['cPar']    = dims_dict['cPar'].astype(int)
 
     # acceleration factors
     acc_y       = int(yaps.get('sPat', {}).get('lAccelFactPE', 1) or 1)
@@ -544,5 +575,10 @@ def load_dat_basics(working_dir: str, reverse_moco: bool = False, noMOCO: bool =
                      max_calib_shape= max_calib_shape,
                      ipatref        = ipatref,
                      nomoco_ksp     = nomoco_ksp,
-                     have_reacq     = have_reacq
+                     have_reacq     = have_reacq,
+                     readouts       = readouts,
+                     ref_cloud      = ref_cloud,
+                     rps2xyz        = rawd['geometry'][-1].rps_to_xyz(),
+                     centre_xyz     = rawd['geometry'][-1].pcs_to_xyz() @ np.asarray(sPosition_mm, float),
+                     kcent_grid     = kcent_grid
                      )

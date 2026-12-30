@@ -169,9 +169,10 @@ def parallel_imaging(dat_basics : DatBasics,
     Acs     = prepare_acs(dat_basics, data_var, iAve=0)
 
     ## ensure data used for ipat is not including PF 0 lines (that will be handled after moco)
-    min_lin = min(dat_basics.dims_dict['cLin']) - dat_basics.Arps[1] + 1
+    ## max(0, ...): a negative first index gives an almost empty slice when the first acquired line is below R - 1
+    min_lin = max(0, min(dat_basics.dims_dict['cLin']) - dat_basics.Arps[1] + 1)
     max_lin = max(dat_basics.dims_dict['cLin']) + dat_basics.Arps[1]
-    min_par = min(dat_basics.dims_dict['cPar']) - dat_basics.Arps[2] + 1
+    min_par = max(0, min(dat_basics.dims_dict['cPar']) - dat_basics.Arps[2] + 1)
     max_par = max(dat_basics.dims_dict['cPar']) + dat_basics.Arps[2]
 
     logging.info("Working on base dataset")
@@ -192,6 +193,12 @@ def parallel_imaging(dat_basics : DatBasics,
         func_args['max_workers'] = max_workers
 
     data_var[..., min_lin:max_lin, min_par:max_par, 0], Kern_Ws = grappa_func(**func_args)
+
+    ## lines of the acquired range that stayed without data
+    n_empty = int((~np.abs(data_var[:, :, min(dat_basics.dims_dict['cLin']):max(dat_basics.dims_dict['cLin'])+1,
+                                    min(dat_basics.dims_dict['cPar']):max(dat_basics.dims_dict['cPar'])+1, 0]).any((0, 1))).sum())
+    if n_empty:
+        logging.warning("{} lines of the acquired range are still empty after Grappa !".format(n_empty))
     
     ## This task is time consuming even using cython, so save the kernel weights for future use
     if not os.path.exists(os.path.join(working_path, acs_kern_name)):
@@ -204,9 +211,9 @@ def parallel_imaging(dat_basics : DatBasics,
 
         Avemask = np.where(dat_basics.dims_dict['cAve'] == 1)
 
-        min_lin = min(dat_basics.dims_dict['cLin'][Avemask]) - dat_basics.Arps[1] + 1
+        min_lin = max(0, min(dat_basics.dims_dict['cLin'][Avemask]) - dat_basics.Arps[1] + 1)
         max_lin = max(dat_basics.dims_dict['cLin'][Avemask]) + dat_basics.Arps[1]
-        min_par = min(dat_basics.dims_dict['cPar'][Avemask]) - dat_basics.Arps[2] + 1
+        min_par = max(0, min(dat_basics.dims_dict['cPar'][Avemask]) - dat_basics.Arps[2] + 1)
         max_par = max(dat_basics.dims_dict['cPar'][Avemask]) + dat_basics.Arps[2]
 
         rKern_Ws         = None

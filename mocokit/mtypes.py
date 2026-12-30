@@ -42,5 +42,11 @@ class DatBasics:
     moco_sys        : dict | None = None
     separate_nomoco : bool | None = False
     nomoco_ksp      : np.ndarray | None = None
+    ## only used by the residual mode and the -fix options
+    readouts        : dict | None = None        ## counters and times of all readouts, reacquired copies included
+    ref_cloud       : int | None = None         ## tracker frame of the reference pose of the sequence
+    rps2xyz         : np.ndarray | None = None  ## image axes (readout, phase, partition) in scanner device coordinates
+    centre_xyz      : np.ndarray | None = None  ## centre of the FOV in scanner device coordinates (mm)
+    kcent_grid      : np.ndarray | None = None  ## index of the kspace centre in data_set
 
     

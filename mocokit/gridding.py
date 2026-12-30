@@ -17,6 +17,30 @@ from .pf_handling import POCS
 
 
 
+def kspace_center_shift(dat_basics : DatBasics) -> np.ndarray:
+    """ Distance between the center of the default grid and the true kspace center, for (kz, ky, kx), in the units of the grid """
+    N       = np.asarray(dat_basics.rHrps, int)
+    center  = np.array(dat_basics.kcent_grid, int)
+    center[0] = N[0] - 1 - center[0]        ## readout axis is reversed
+
+    return (2*(N//2 - center)/N/dat_basics.hostVox_mm)[::-1]
+
+
+def move_kspace(M : np.ndarray, k : np.ndarray, shift : np.ndarray, rotated_phase : bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Rotated kspace coordinates and translation phase
+    M       : matrices of the lines (nLin, 4, 4)
+    k       : (kz, ky, kx) coordinates (3, nx, nLin)
+    shift   : distance to the true kspace center
+    """
+    M       = np.asarray(M, np.float64)
+    k_true  = k.astype(np.float64) + np.asarray(shift)[:, None, None]
+    move    = np.einsum('lij,jxl->ixl', M[:, :3, :3] - np.eye(3), k_true)
+    phase   = np.einsum('li,ixl->xl', M[:, :3, 3], k_true + move if rotated_phase else k_true)
+
+    return k + move, np.exp(-1j*np.pi*phase).astype(np.complex64)
+
+
 def correct_kspace_and_save(
         dat_basics    : DatBasics,
         var           : str,
@@ -24,7 +48,8 @@ def correct_kspace_and_save(
         is_nomoco     : bool = False,
         no_reacq      : bool = False,
         use_pocs      : bool = True,
-        device        : str = 'cuda:0'
+        device        : str = 'cuda:0',
+        fix           : tuple = ()
         ) -> None:
     
     """ Correct Translation and rotation on Fourier Space
@@ -33,6 +58,8 @@ def correct_kspace_and_save(
     working_path: path to the folder containing the .dat file
     is_nomoco   : whether to use the nomoco kspace or not
     device      : device to use for torch computations
+    fix         : 'phase'  - translation phase computed on the rotated kspace coordinates (nominal ones by default)
+                  'center' - rotation around the true kspace center (one sample away in the default grid with even dimensions)
     """
     if is_nomoco and not no_reacq:
         data = dat_basics.nomoco_ksp.copy()
@@ -85,7 +112,15 @@ def correct_kspace_and_save(
 
         PhaseTranslation    = np.empty_like(data[:, 0, ..., iAve],)
 
-        for step_y, step_z in zip(Lin_, Par_):
+        if 'phase' in fix or 'center' in fix:
+            shift       = kspace_center_shift(dat_basics) if 'center' in fix else np.zeros(3)
+            for step_z in range(rHrps[2]):
+                (nkz[:, :, step_z, iAve], nky[:, :, step_z, iAve], nkx[:, :, step_z, iAve]), \
+                    PhaseTranslation[:, :, step_z] = move_kspace(mvt_matrices[:, step_z, iAve],
+                                                                 np.stack([kz[:, :, step_z], ky[:, :, step_z], kx[:, :, step_z]]),
+                                                                 shift, 'phase' in fix)
+
+        for step_y, step_z in (() if 'phase' in fix or 'center' in fix else zip(Lin_, Par_)):
             ## Base data
             newVec = np.array(mvt_matrices[step_y, step_z, iAve, :3, :3] @\
                 [kz[:, step_y, step_z], ky[:, step_y, step_z], kx[:, step_y, step_z]]).T

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mocokit"
-version = "0.2.0"
+version = "0.3.0"
 description = "MRI rawdata reconstruction with motion correction"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -38,6 +38,7 @@ dev = ["pytest>=8", "ruff>=0.5", "build", "twine"]
 
 [project.scripts]
 mocokit = "mocokit.cli:main"
+mocokit-epi = "mocokit.cli_epi:main"
 
 [tool.setuptools.packages.find]
 include = ["mocokit"]

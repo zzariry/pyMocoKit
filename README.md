@@ -116,6 +116,44 @@ pytest -p no:cacheprovider
 ```
 
 The phantom is made of ellipsoids with an analytical kspace (`tests/phantom.py`). `MOCOKIT_TEST_DEVICE=cuda:0` runs the tests on a GPU.
+## 2D EPI (magnitude and phase)
+
+`mocokit-epi` reconstructs 2D EPI twix files (Siemens VD/VE), every echo and measurement, as magnitude and
+phase NIfTI (phase in radians), for example as input to NORDIC (`NIFTI_NORDIC`):
+```bash
+mocokit-epi -i run.dat -ref run_scanner_e1.nii -stem run01 -o /path/out -spin_echoes 2 -v
+```
+Steps: twixtools (reading, ramp-sampling regridding, readout oversampling removal, reflected lines) ->
+noise prewhitening (noise adjust scan) -> odd/even phase correction and B0 frequency drift correction (DORK)
+from the navigators -> GRAPPA (pygrappa `mdgrappa`, weights from the separate reference scan, Tikhonov 0.2)
+-> ESPIRiT coil maps (sigpy) and SENSE-1 combination (phase kept). `-ref` (scanner NIfTI of the first echo) gives the orientation, pixel grid and
+header; a JSON file reports the checks against the scanner images (N/2 ghost, tSNR, high-pass correlation,
+phase-encoding shift over the run) and a TSV file the navigator frequency of every measurement and slice.
+`-spin_echoes` lists the spin echoes (1-based), where the drift phase is refocused; `-no_drift` turns the drift
+correction off.
+It does no motion correction and does not apply prescan normalize. Existing files of the output folder are overwritten.
+It needs numpy, scipy, nibabel, twixtools, pygrappa and sigpy only (no torch); `-workers` sets the GRAPPA
+processes, `-max_reps` limits the measurements for a quick test.
+
+## Pulseq EPI
+
+EPI data acquired with the Siemens Pulseq interpreter, reconstructed from the `.seq` file (labels and trajectory of every ADC):
+```bash
+python tools/seq_adc_table.py -o /path/tables sequence.seq            # table of the .seq file (needs pypulseq)
+python -m mocokit.cli_pulseq run.dat /path/tables/sequence.npz /path/out --reps 0 1 2
+```
+Multiband data (`mocokit.pulseq_mb.PulseqMB`, split-slice GRAPPA; the single-band reference must be SET 1) also need the slice positions:
+```python
+## after: python tools/slice_z_from_seq.py -o /path/tables sequence.seq
+import json
+from mocokit.pulseq_mb import PulseqMB
+z = {int(k): v for k, v in json.load(open("/path/tables/sequence_slicez.json"))["z_mm_by_SLC"].items()}
+r = PulseqMB("run.dat", "/path/tables/sequence.npz", reps=(0, 1), n_replicas=0, lam_sg=1e-2)
+images = {rep: r.combine_all(k) for rep, k in r.run_mb(z).items()}
+r.save(images, "/path/out", "run")
+```
+`pulseq_mg.PulseqEPIAllSets` keeps the volumes of every SET label, and `pulseq_phase` gives phase maps referenced to the body coil
+(AdjCoilSens scan needed in the `.dat`). Partial Fourier is zero-filled. These modules were checked on phantom data only.
 
 ## Requirements
 

@@ -11,8 +11,13 @@ if sys.version_info < (3, 10):
 
 	Recon = __recon_placeholder
 else:
-	from .recon import Recon  # type: ignore
+	def __getattr__(name):
+		# the 3D pipeline (torch, sigpy) is imported on first use, so the EPI module runs without it
+		if name == "Recon":
+			from .recon import Recon  # type: ignore
+			return Recon
+		raise AttributeError(name)
 	
 
 __all__ = ["Recon"]
-__version__ = "0.2.0"
+__version__ = "0.3.0"
